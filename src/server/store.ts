@@ -84,6 +84,11 @@ export function createStore(db: Db) {
         source, error ? null : now(), error,
       );
     },
+    /** For a source that has been turned off. Links to its items are kept in case it comes back. */
+    forgetSource(source: Source) {
+      run('UPDATE items SET gone = 1 WHERE source = ?', source);
+      run('DELETE FROM sync_state WHERE source = ?', source);
+    },
     syncState: (): SourceStatus[] =>
       all('SELECT * FROM sync_state').map((r) => ({ source: r.source, lastSuccessAt: r.last_success_at, error: r.error })),
 

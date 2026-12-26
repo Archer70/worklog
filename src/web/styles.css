@@ -42,6 +42,8 @@ input, textarea { background: var(--strip); border: 1px solid var(--rule); borde
 .demo { color: var(--faint); font-size: 12.5px; }
 .problem { margin: 0 20px 10px; padding: 8px 12px; background: var(--strip); border-left: 6px solid var(--red); display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 
+a.button { flex: none; background: var(--ink); color: var(--strip); border-radius: 3px; padding: 4px 10px; font-weight: 400; }
+
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 28px; padding: 8px 20px 60px; max-width: 1640px; margin: 0 auto; }
 .layout.has-detail { grid-template-columns: minmax(0, 1fr) minmax(340px, 480px); }
 section { margin-bottom: 30px; }

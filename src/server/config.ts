@@ -8,6 +8,18 @@ const ConfigSchema = z.object({
   port: z.number().int().min(1024).max(65534).default(4400),
   staleAfterDays: z.number().positive().default(4),
   syncEveryMinutes: z.number().min(1).default(3),
+  // A source is on when its section is present. Secrets are never in here: see secrets.ts.
+  github: z.object({
+    host: z.string().optional(), // only for a company-hosted server; otherwise gh decides
+    orgs: z.array(z.string().regex(/^[\w-]+$/)).default([]), // empty means everywhere
+    teamReviews: z.boolean().default(false), // also show reviews requested from a team you're in
+  }).optional(),
+  jira: z.object({
+    site: z.string().regex(/^[a-z0-9.-]+$/i, 'should be a bare host name, like your-company.atlassian.net'),
+    email: z.string(),
+    jql: z.string().default('assignee = currentUser() AND (statusCategory != Done OR updated >= -14d) ORDER BY updated DESC'),
+  }).optional(),
+  google: z.object({ clientId: z.string() }).optional(),
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
@@ -28,9 +40,17 @@ export function loadConfig(): Config {
   } catch (e) {
     throw new Error(`${file} is not valid JSON: ${(e as Error).message}`);
   }
+  return validate(raw);
+}
+
+function validate(raw: unknown): Config {
   const parsed = ConfigSchema.safeParse(raw);
-  if (!parsed.success) throw new Error(`${file} has a problem:\n${z.prettifyError(parsed.error)}`);
+  if (!parsed.success) throw new Error(`There is a problem in ${join(homeDir(), 'config.json')}:\n${z.prettifyError(parsed.error)}`);
   return parsed.data;
+}
+
+export function saveConfig(config: Config) {
+  writeFileSync(join(homeDir(), 'config.json'), JSON.stringify(validate(config), null, 2) + '\n');
 }
 
 /** The token Claude Code presents to /mcp. Created on first use. */

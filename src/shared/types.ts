@@ -55,6 +55,8 @@ export interface Workstream {
 }
 
 export interface About { id: string; label: string }
+/** The error a calendar without a working sign-in reports. The board turns it into a button. */
+export const GOOGLE_SIGN_IN = 'Google sign-in needed';
 export interface SourceStatus { source: Source; lastSuccessAt: string | null; error: string | null }
 
 export interface Overview {

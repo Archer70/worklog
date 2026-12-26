@@ -27,7 +27,8 @@
   },
   "scripts": {
     "check-node": "node src/server/check-node.cjs",
-    "setup": "yarn check-node && node src/server/setup.ts",
+    "setup": "yarn check-node && node --disable-warning=ExperimentalWarning src/server/setup.ts",
+    "doctor": "yarn check-node && node src/server/doctor.ts",
     "start": "yarn check-node && vite build --logLevel warn && node --disable-warning=ExperimentalWarning src/server/main.ts",
     "demo": "yarn start --demo",
     "dev:server": "node --disable-warning=ExperimentalWarning --watch src/server/main.ts --dev --demo",

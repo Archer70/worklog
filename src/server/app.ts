@@ -3,16 +3,17 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import * as z from 'zod';
 import { createMcp } from './mcp.ts';
+import type { GoogleAuth } from './google-auth.ts';
 import { DateString, NoteBody, TodoTitle } from './schemas.ts';
 import { UserError, type Store } from './store.ts';
 import type { Views } from './views.ts';
 
-interface Options { store: Store; views: Views; sync: () => Promise<void>; token: string; port: number; devPort?: number; webRoot?: string }
+interface Options { store: Store; views: Views; sync: () => Promise<void>; token: string; port: number; devPort?: number; webRoot?: string; google?: GoogleAuth }
 
 const sha = (s: string) => createHash('sha256').update(s).digest();
 const Ids = z.array(z.string()).max(10).default([]);
 
-export function createApp({ store, views, sync, token, port, devPort, webRoot }: Options) {
+export function createApp({ store, views, sync, token, port, devPort, webRoot, google }: Options) {
   const app = new Hono();
   const hosts = new Set([port, ...(devPort ? [devPort] : [])].flatMap((p) => [`127.0.0.1:${p}`, `localhost:${p}`]));
 
@@ -91,6 +92,20 @@ export function createApp({ store, views, sync, token, port, devPort, webRoot }:
     store.unlink(a, b);
     return c.json({ ok: true });
   });
+
+  if (google) {
+    app.get('/auth/google', (c) => c.redirect(google.start()));
+    app.get('/auth/google/callback', async (c) => {
+      const { state = '', code = '', error = '' } = c.req.query();
+      try {
+        await google.finish({ state, code, error });
+      } catch (e) {
+        return c.text(`Google sign-in didn't finish: ${(e as Error).message}\n\nGo back to http://127.0.0.1:${port} to try again.`, 400);
+      }
+      await sync();
+      return c.redirect('/');
+    });
+  }
 
   app.all('/api/*', (c) => c.json({ error: 'No such endpoint' }, 404));
   if (webRoot) app.use(serveStatic({ root: webRoot }));

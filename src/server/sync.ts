@@ -16,8 +16,9 @@ export function createSync(store: Store, connectors: Connector[]) {
           });
         } catch (e) {
           // Keep the last good copy: old data plus a visible error beats an empty screen.
-          console.error(`Sync failed for ${source}:`, e);
-          store.setSync(source, (e as Error).message);
+          const { message } = e as Error;
+          if (store.syncState().find((s) => s.source === source)?.error !== message) console.error(`${source}: ${message}`);
+          store.setSync(source, message);
         }
       }),
     );

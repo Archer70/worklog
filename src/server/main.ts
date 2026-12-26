@@ -4,8 +4,9 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app.ts';
 import { homeDir, loadConfig, mcpToken, portFor } from './config.ts';
 import { demoConnectors, seedDemoNotes } from './connectors/demo.ts';
-import type { Connector } from './connectors/types.ts';
+import { configuredConnectors } from './connectors/index.ts';
 import { openDb } from './db.ts';
+import { openSecrets } from './secrets.ts';
 import { createStore } from './store.ts';
 import { createSync } from './sync.ts';
 import { createViews } from './views.ts';
@@ -20,17 +21,21 @@ const dbPath = join(homeDir(), demo ? 'demo.db' : 'worklog.db');
 if (demo) for (const suffix of ['', '-wal', '-shm']) rmSync(dbPath + suffix, { force: true });
 
 const store = createStore(openDb(dbPath));
-// GitHub, Jira and Calendar connectors go here.
-const connectors: Connector[] = demo ? demoConnectors : [];
+const { connectors, google } = demo ? { connectors: demoConnectors, google: undefined } : configuredConnectors(config, openSecrets());
+for (const { source } of store.syncState()) if (!connectors.some((c) => c.source === source)) store.forgetSource(source);
 const sync = createSync(store, connectors);
 const views = createViews(store, { staleAfterDays: config.staleAfterDays, demo });
 
-await sync();
-if (demo) seedDemoNotes(store);
+if (demo) {
+  await sync();
+  seedDemoNotes(store);
+} else {
+  void sync(); // the board opens straight away with what it had last time
+}
 setInterval(sync, config.syncEveryMinutes * 60_000).unref();
 
 const app = createApp({
-  store, views, sync, port, token: mcpToken(), devPort: dev ? 5173 : undefined,
+  store, views, sync, port, google, token: mcpToken(), devPort: dev ? 5173 : undefined,
   webRoot: dev ? undefined : join(import.meta.dirname, '../../dist'),
 });
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, () => {

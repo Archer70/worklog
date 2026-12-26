@@ -24,6 +24,10 @@ export function ago(iso: string): string {
 
 export const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
+const atMidnight = (iso: string) => { const d = new Date(iso); return d.getHours() + d.getMinutes() === 0; };
+export const isAllDay = (e: { startsAt: string | null; endsAt: string | null }) =>
+  !!e.startsAt && !!e.endsAt && e.startsAt !== e.endsAt && atMidnight(e.startsAt) && atMidnight(e.endsAt);
+
 const pad = (n: number) => String(n).padStart(2, '0');
 export const today = () => {
   const d = new Date();

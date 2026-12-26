@@ -3,8 +3,9 @@ import '@fontsource/b612/700.css';
 import './styles.css';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { GOOGLE_SIGN_IN } from '../shared/types.ts';
 import type { About, Attention, Item, Note, Overview, SearchHit, Todo, Workstream } from '../shared/types.ts';
-import { ago, api, clock, dueLabel } from './api.ts';
+import { ago, api, clock, dueLabel, isAllDay } from './api.ts';
 
 /** Runs a change, then refreshes the board. Resolves to false if it failed (and the error is on screen). */
 type Act = (change: () => Promise<unknown>) => Promise<boolean>;
@@ -88,9 +89,14 @@ function App() {
           {!offline && <button onClick={() => setError('')}>Dismiss</button>}
         </p>
       )}
-      {overview.sources.filter((s) => s.error).map((s) => (
+      {overview.sources.filter((s) => s.error).map((s) => s.error === GOOGLE_SIGN_IN ? (
         <p className="problem" key={s.source}>
-          {SOURCES[s.source]} couldn't update: {s.error}. {s.lastSuccessAt ? `Showing what it had ${ago(s.lastSuccessAt)}.` : ''}
+          {s.lastSuccessAt ? `Your Google sign-in has expired. Meetings were last updated ${ago(s.lastSuccessAt)}.` : 'Sign in to Google to see your meetings.'}
+          <a className="button" href="/auth/google">Sign in to Google</a>
+        </p>
+      ) : (
+        <p className="problem" key={s.source}>
+          {SOURCES[s.source]} couldn't update. {s.error} {s.lastSuccessAt ? `Showing what it had ${ago(s.lastSuccessAt)}.` : ''}
         </p>
       ))}
       <div className={current ? 'layout has-detail' : 'layout'}>
@@ -121,7 +127,7 @@ function App() {
               : <p className="empty">
                   {overview.sources.length || overview.workstreams.length
                     ? 'Nothing has moved lately.'
-                    : 'GitHub, Jira and Calendar aren’t connected yet. You can add a workstream by hand, or run yarn demo to see a full board.'}
+                    : 'Nothing is connected yet. Stop Worklog, run yarn setup, then start it again. You can also add a workstream by hand.'}
                 </p>}
           </section>
           {quiet.length > 0 && (
@@ -292,7 +298,7 @@ function Day({ overview, open }: { overview: Overview; open: (id: string) => voi
           <ol className="agenda">
             {overview.today.map((e) => (
               <li key={e.id} className={Date.parse(e.endsAt ?? e.startsAt!) < Date.now() ? 'past' : ''}>
-                <time>{clock(e.startsAt!)}</time>
+                <time>{isAllDay(e) ? 'All day' : clock(e.startsAt!)}</time>
                 <span><ItemLink item={e} />{e.person && <span className="faint"> {e.person}</span>}</span>
               </li>
             ))}
@@ -324,7 +330,7 @@ function Detail({ ws, close }: { ws: Workstream; close: () => void }) {
       <div>
         <ItemLink item={i} /> {i.kind !== 'event' && i.title}
         <small>
-          {i.kind === 'event' && i.startsAt ? `${new Date(i.startsAt).toLocaleDateString()} at ${clock(i.startsAt)}` : i.status}
+          {i.kind === 'event' && i.startsAt ? `${new Date(i.startsAt).toLocaleDateString()}${isAllDay(i) ? ', all day' : ` at ${clock(i.startsAt)}`}` : i.status}
           {i.attention.map((a) => NEEDS[a]).filter((need) => need !== i.status).map((need) => <b key={need} className="flag"> {need}</b>)}
           {i.gone && ' (no longer reported by its source)'}
         </small>
