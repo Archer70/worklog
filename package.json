@@ -1,0 +1,38 @@
+{
+  "name": "worklog",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "yarn@1.22.22",
+  "engines": {
+    "node": "^22.18.0 || >=24"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.2.0",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "hono": "^5.0.5",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource/b612": "^5.3.1",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "24",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "scripts": {
+    "check-node": "node src/server/check-node.cjs",
+    "setup": "yarn check-node && node src/server/setup.ts",
+    "start": "yarn check-node && vite build --logLevel warn && node --disable-warning=ExperimentalWarning src/server/main.ts",
+    "demo": "yarn start --demo",
+    "dev:server": "node --disable-warning=ExperimentalWarning --watch src/server/main.ts --dev --demo",
+    "dev:web": "vite",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.ts\"",
+    "typecheck": "tsc"
+  }
+}
