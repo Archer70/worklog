@@ -4,8 +4,8 @@ import './styles.css';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GOOGLE_SIGN_IN } from '../shared/types.ts';
-import type { About, Attention, Item, Note, Overview, SearchHit, Todo, Workstream } from '../shared/types.ts';
-import { ago, api, clock, dueLabel, isAllDay } from './api.ts';
+import type { About, Attention, Feed, FeedEntry, Item, Note, Overview, PlacedItem, SearchHit, TicketRow, Todo, Workstream } from '../shared/types.ts';
+import { ago, api, clock, dayLabel, dueLabel, isAllDay, spell } from './api.ts';
 
 /** Runs a change, then refreshes the board. Resolves to false if it failed (and the error is on screen). */
 type Act = (change: () => Promise<unknown>) => Promise<boolean>;
@@ -20,22 +20,38 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** example/labels#1204 is mostly noise on a board; labels#1204 says the same. */
 const short = (ref: string) => ref.replace(/^[^/\s]+\//, '');
 
-function useHash(): [string, (id: string) => void] {
-  const [hash, setHash] = useState(location.hash.slice(1));
+const TABS = [['feed', 'Feed'], ['pulls', 'Pull requests'], ['tickets', 'Tickets']] as const;
+type Tab = (typeof TABS)[number][0];
+
+/** The address is #tab or #tab/workstream, so back, refresh and bookmarks all work. */
+function useRoute() {
+  const read = () => {
+    const [tab, id = ''] = location.hash.slice(1).split('/');
+    return { tab: TABS.find(([t]) => t === tab)?.[0] ?? 'feed', id } as { tab: Tab; id: string };
+  };
+  const [route, setRoute] = useState(read);
   useEffect(() => {
-    const read = () => setHash(location.hash.slice(1));
-    addEventListener('hashchange', read);
-    return () => removeEventListener('hashchange', read);
+    const update = () => setRoute(read());
+    addEventListener('hashchange', update);
+    return () => removeEventListener('hashchange', update);
   }, []);
-  return [hash, (id) => { location.hash = id; }];
+  const select = (id: string) => { location.hash = id ? `${read().tab}/${id}` : read().tab; };
+  return { ...route, select };
 }
+
+/** Browser storage can be missing or full. It only holds conveniences, so carry on without it. */
+const remembered = {
+  get: (key: string) => { try { return localStorage.getItem(key); } catch { return null; } },
+  set: (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* fine */ } },
+};
 
 function App() {
   const [overview, setOverview] = useState<Overview>();
-  const [closed, setClosed] = useState<Workstream>(); // the selected one, when it is no longer on the board
+  const [closed, setClosed] = useState<Workstream>(); // the selected one, when it is no longer in flight
   const [error, setError] = useState('');
   const [offline, setOffline] = useState('');
-  const [selected, select] = useHash();
+  const [version, setVersion] = useState(0); // goes up on every refresh, so the feed follows along
+  const { tab, id: selected, select } = useRoute();
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
 
@@ -43,6 +59,7 @@ function App() {
     try {
       const o = await api<Overview>('/overview');
       setOverview(o);
+      setVersion((v) => v + 1);
       setOffline('');
       const id = selectedRef.current;
       if (id && !o.workstreams.some((w) => w.id === id)) {
@@ -77,12 +94,18 @@ function App() {
 
   if (!overview) return <p className="boot">{offline || 'Opening Worklog'}</p>;
   const current = selected ? (overview.workstreams.find((w) => w.id === selected) ?? (closed?.id === selected ? closed : undefined)) : undefined;
-  const moving = overview.workstreams.filter((w) => !w.stale);
-  const quiet = overview.workstreams.filter((w) => w.stale);
+  const waiting = overview.needsMe.filter((i) => i.kind === 'pr').length;
 
   return (
     <ActContext value={act}>
       <Header overview={overview} open={select} />
+      <nav className="tabs">
+        {TABS.map(([id, name]) => (
+          <a key={id} href={`#${id}${selected ? `/${selected}` : ''}`} aria-current={tab === id ? 'page' : undefined}>
+            {name}{id === 'pulls' && waiting > 0 && <span className="count" title={`${waiting} waiting on you`}>{waiting}</span>}
+          </a>
+        ))}
+      </nav>
       {(offline || error) && (
         <p className="problem" role="alert">
           {offline || error}
@@ -101,41 +124,12 @@ function App() {
       ))}
       <div className={current ? 'layout has-detail' : 'layout'}>
         <main>
-          {overview.needsMe.length > 0 && (
-            <section>
-              <h2>Needs you</h2>
-              <ul className="needs">
-                {overview.needsMe.map((i) => (
-                  <li key={i.id} className={i.attention.includes('ci_failing') ? 'failing' : ''}>
-                    <span className="reason">{i.attention.map((a) => NEEDS[a]).join(', ')}</span>
-                    <span className="what">
-                      <ItemLink item={i} /> {i.title}
-                      {!i.mine && <span className="faint"> from {i.person}</span>}
-                    </span>
-                    {i.workstream
-                      ? <button className="chip" onClick={() => select(i.workstream!.id)}>{short(i.workstream.label)}</button>
-                      : <span />}
-                    <time>{ago(i.updatedAt)}</time>
-                  </li>
-                ))}
-              </ul>
-            </section>
+          {!overview.sources.length && (
+            <p className="empty">Nothing is connected yet. Stop Worklog, run yarn setup, then start it again.</p>
           )}
-          <section>
-            <InFlightHeading count={moving.length} open={select} />
-            {moving.length ? <Strips list={moving} selected={current?.id} select={select} />
-              : <p className="empty">
-                  {overview.sources.length || overview.workstreams.length
-                    ? 'Nothing has moved lately.'
-                    : 'Nothing is connected yet. Stop Worklog, run yarn setup, then start it again. You can also add a workstream by hand.'}
-                </p>}
-          </section>
-          {quiet.length > 0 && (
-            <section>
-              <h2>Gone quiet <span className="faint">no change in {plural(overview.staleAfterDays, 'day')}</span></h2>
-              <Strips list={quiet} selected={current?.id} select={select} />
-            </section>
-          )}
+          {tab === 'feed' && <FeedTab version={version} selected={current?.id} select={select} />}
+          {tab === 'pulls' && <PullsTab overview={overview} selected={current?.id} select={select} />}
+          {tab === 'tickets' && <TicketsTab overview={overview} selected={current?.id} select={select} />}
         </main>
         <aside>
           {current ? <Detail key={current.id} ws={current} close={() => select('')} /> : <Day overview={overview} open={select} />}
@@ -144,6 +138,8 @@ function App() {
     </ActContext>
   );
 }
+
+type Selecting = { selected?: string; select: (id: string) => void };
 
 function Header({ overview, open }: { overview: Overview; open: (id: string) => void }) {
   const act = useAct();
@@ -165,6 +161,274 @@ function Header({ overview, open }: { overview: Overview; open: (id: string) => 
         </button>
       )}
     </header>
+  );
+}
+
+const PAGE = 60;
+
+function FeedTab({ version, selected, select }: Selecting & { version: number }) {
+  const [feed, setFeed] = useState<Feed>();
+  const [limit, setLimit] = useState(PAGE);
+  const [mine, setMine] = useState(remembered.get('feed-mine') !== '0');
+  const [bots, setBots] = useState(remembered.get('feed-bots') === '1');
+  const lastSeen = useLastSeen();
+
+  useEffect(() => {
+    let live = true;
+    // If this fails, the board's own refresh fails too and says so.
+    api<Feed>(`/feed?limit=${limit}&mine=${mine ? 1 : 0}&bots=${bots ? 1 : 0}`).then((f) => { if (live) setFeed(f); }, () => {});
+    return () => { live = false; };
+  }, [version, limit, mine, bots]);
+
+  if (!feed) return null;
+  const days: [string, FeedEntry[]][] = [];
+  for (const e of feed.entries) {
+    const day = dayLabel(e.at);
+    if (days.at(-1)?.[0] === day) days.at(-1)![1].push(e);
+    else days.push([day, [e]]);
+  }
+  const toggle = (key: string, set: (on: boolean) => void) => (e: { target: { checked: boolean } }) => {
+    remembered.set(key, e.target.checked ? '1' : '0');
+    set(e.target.checked);
+  };
+  return (
+    <>
+      <div className="filters">
+        <label><input type="checkbox" checked={mine} onChange={toggle('feed-mine', setMine)} /> My own activity</label>
+        <label><input type="checkbox" checked={bots} onChange={toggle('feed-bots', setBots)} /> Bots</label>
+      </div>
+      {days.map(([day, entries]) => (
+        <section key={day} className="day">
+          <h2>{day}</h2>
+          <ol className="feed">
+            {entries.map((e) => (
+              <FeedRow key={e.id} entry={e} fresh={!!lastSeen && !e.me && e.seenAt > lastSeen} selected={!!selected && e.workstream?.id === selected} select={select} />
+            ))}
+          </ol>
+        </section>
+      ))}
+      {!feed.entries.length && <p className="empty">Comments, reviews, status changes and your own notes will show up here.</p>}
+      {feed.more && <button onClick={() => setLimit(limit + PAGE)}>Show older</button>}
+    </>
+  );
+}
+
+/** When the feed was last on screen. Fixed while you're looking, so new entries stay marked until you come back. */
+function useLastSeen(): string | null {
+  const [seen, setSeen] = useState(() => remembered.get('feed-seen'));
+  useEffect(() => {
+    const leave = () => remembered.set('feed-seen', new Date().toISOString());
+    const change = () => (document.hidden ? leave() : setSeen(remembered.get('feed-seen')));
+    document.addEventListener('visibilitychange', change);
+    addEventListener('pagehide', leave);
+    return () => { leave(); document.removeEventListener('visibilitychange', change); removeEventListener('pagehide', leave); };
+  }, []);
+  return seen;
+}
+
+/** Entries that are good or bad news, or yours to act on. Everything else stays plain. */
+const tone = (e: FeedEntry) =>
+  e.kind === 'checks_failed' ? 'bad'
+    : e.detail === 'changes_requested' || (e.kind === 'review_requested' && /\byou\b/.test(e.detail)) ? 'flag'
+    : e.kind === 'merged' || e.detail === 'approved' ? 'good' : '';
+
+function sentence(e: FeedEntry, subject: ReactNode): ReactNode {
+  const strong = (text: string) => <b className={tone(e)}>{text}</b>;
+  switch (e.kind) {
+    case 'created': return <>created {subject}</>;
+    case 'commented': return <>commented on {subject}</>;
+    case 'status_changed': return <>moved {subject} to {strong(e.detail)}</>;
+    case 'assigned': return <>assigned {subject} to {e.me && e.detail === 'you' ? 'yourself' : e.detail}</>;
+    case 'opened': return <>opened {subject}</>;
+    case 'reviewed': return e.detail === 'approved' ? <>{strong('approved')} {subject}</> : <>{strong('requested changes')} on {subject}</>;
+    case 'review_requested': return <>asked {strong(e.detail)} to review {subject}</>;
+    case 'ready_for_review': return <>marked {subject} ready for review</>;
+    case 'merged': return <>{strong('merged')} {subject}</>;
+    case 'closed': return <>closed {subject}</>;
+    case 'reopened': return <>reopened {subject}</>;
+    case 'checks_failed': return <>{strong('Checks failed')} on {subject}{e.detail && `: ${e.detail}`}</>;
+    case 'note_added': return <>added a note{e.viaClaude && <> through <b className="claude">Claude</b></>}{e.item && <> on {subject}</>}</>;
+    case 'todo_added': return <>added a todo{e.viaClaude && <> through <b className="claude">Claude</b></>}{e.item && <> on {subject}</>}</>;
+    case 'todo_done': return <>finished a todo{e.item && <> on {subject}</>}</>;
+  }
+}
+
+function FeedRow({ entry: e, fresh, selected, select }: { entry: FeedEntry; fresh: boolean; selected: boolean; select: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const url = e.url || e.item?.url || '';
+  const ref = e.item && short(e.item.ref);
+  const subject = ref && (/^https?:/.test(url) ? <a href={url} target="_blank" rel="noreferrer">{ref}</a> : <strong>{ref}</strong>);
+  return (
+    <li className={`${fresh ? 'fresh' : ''}${selected ? ' selected' : ''}`}>
+      <time dateTime={e.at} title={new Date(e.at).toLocaleString()}>{clock(e.at)}</time>
+      <div>
+        <p className="line">
+          {fresh && <span className="sr">New. </span>}
+          {e.kind !== 'checks_failed' && <b>{e.me ? 'You' : e.actor}</b>} {sentence(e, subject)}
+          {e.item && <span className="faint"> {e.item.title}</span>}
+        </p>
+        {e.body && (
+          <button className={open ? 'body open' : 'body'} aria-expanded={open} onClick={() => setOpen(!open)}>{e.body}</button>
+        )}
+      </div>
+      {e.workstream && (
+        <button className="quiet reveal" onClick={() => select(selected ? '' : e.workstream!.id)} aria-label={`Details of ${e.workstream.label}`}>
+          {selected ? 'Close' : 'Details'}
+        </button>
+      )}
+    </li>
+  );
+}
+
+const TWO_WEEKS = 14 * 86_400_000;
+
+function PullsTab({ overview, selected, select }: Selecting & { overview: Overview }) {
+  const all = overview.pullRequests;
+  const open = all.filter((i) => !i.facts.mergedAt);
+  const rest = open.filter((i) => !i.attention.length);
+  const groups: [string, PlacedItem[]][] = [
+    ['Waiting on you', open.filter((i) => i.attention.length)],
+    ['Approved', rest.filter((i) => i.mine && i.status === 'Approved')],
+    ['Waiting on others', rest.filter((i) => i.mine && !i.facts.draft && i.status !== 'Approved')],
+    ['Your drafts', rest.filter((i) => i.mine && i.facts.draft)],
+    ['Others you reviewed', rest.filter((i) => !i.mine)],
+    ['Recently merged', all.filter((i) => i.facts.mergedAt && Date.now() - Date.parse(i.facts.mergedAt) < TWO_WEEKS)
+      .sort((a, b) => b.facts.mergedAt!.localeCompare(a.facts.mergedAt!))],
+  ];
+  if (!all.length) return overview.sources.length ? <p className="empty">No open or recently merged pull requests.</p> : null;
+  return groups.filter(([, list]) => list.length).map(([name, list]) => (
+    <section key={name}>
+      <h2>{name} <span className="faint">{list.length}</span></h2>
+      <ul className="strips pulls">
+        {list.map((i) => <PullRow key={i.id} item={i} selected={!!selected && i.workstream?.id === selected} select={select} />)}
+      </ul>
+    </section>
+  ));
+}
+
+function PullRow({ item: i, selected, select }: { item: PlacedItem; selected: boolean; select: (id: string) => void }) {
+  const f = i.facts;
+  const state = f.mergedAt ? 'quiet' : i.attention.length ? 'needs' : 'moving';
+  const ticket = i.workstream && i.workstream.label !== i.externalId ? i.workstream.label : '';
+  return (
+    <li className={`strip ${state}${selected ? ' selected' : ''}`}>
+      {i.workstream && <Cover of={i.title} selected={selected} onClick={() => select(selected ? '' : i.workstream!.id)} />}
+      <div className="title">
+        <span className="name">{i.title}</span>
+        <span className="faint"><ItemLink item={i} />{!i.mine && ` from ${i.person}`}{ticket && ` for ${short(ticket)}`}</span>
+      </div>
+      <div>
+        <span className={i.attention.includes('review_requested') || i.attention.includes('changes_requested') ? 'flag' : f.approvedBy?.length && !f.mergedAt ? 'good' : ''}>
+          {i.attention.includes('review_requested') ? 'Your review' : i.status}
+        </span>
+        {!f.mergedAt && f.checks && <span className={f.checks === 'failing' ? 'bad' : 'faint'}>Checks {f.checks}</span>}
+      </div>
+      <div className="people">
+        {!!f.changesBy?.length && <span>Changes: {f.changesBy.join(', ')}</span>}
+        {!!f.approvedBy?.length && <span>Approved: {f.approvedBy.join(', ')}</span>}
+        {!f.mergedAt && !!f.waitingOn?.length && f.role !== 'reviewer' && <span className="faint">Asked: {f.waitingOn.join(', ')}</span>}
+      </div>
+      <div className="end"><time>{ago(f.mergedAt ?? i.updatedAt)}</time></div>
+    </li>
+  );
+}
+
+const Cover = ({ of, selected, onClick }: { of: string; selected: boolean; onClick: () => void }) => (
+  <button className="cover" aria-pressed={selected} aria-label={`Details of ${of}`} onClick={onClick} />
+);
+
+function TicketsTab({ overview, selected, select }: Selecting & { overview: Overview }) {
+  const act = useAct();
+  const [adding, setAdding] = useState(false);
+  const order = { in_progress: 0, todo: 1, done: 2 };
+  const groups = new Map<string, TicketRow[]>();
+  for (const t of [...overview.tickets].sort((a, b) =>
+    order[a.statusCategory ?? 'todo'] - order[b.statusCategory ?? 'todo'] || a.status.localeCompare(b.status))) {
+    groups.set(t.status, [...(groups.get(t.status) ?? []), t]);
+  }
+  const byHand = overview.workstreams.filter((w) => !w.label);
+  return (
+    <>
+      {[...groups].map(([status, list]) => (
+        <section key={status}>
+          <h2>{status} <span className="faint">{list.length}{list[0].statusCategory === 'done' && ', finished recently'}</span></h2>
+          <ul className="strips tickets">
+            {list.map((t) => <TicketStrip key={t.id} ticket={t} quietAfter={overview.staleAfterDays} selected={!!selected && t.workstream?.id === selected} select={select} />)}
+          </ul>
+        </section>
+      ))}
+      {!overview.tickets.length && overview.sources.some((s) => s.source === 'jira') && <p className="empty">No tickets are assigned to you.</p>}
+      <section className="by-hand">
+        <div className="heading">
+          <h2>Not in Jira <span className="faint">{byHand.length || ''}</span></h2>
+          <button className="quiet" onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : 'Add your own'}</button>
+        </div>
+        {adding && (
+          <QuickAdd label="Name this piece of work" button="Add" focus onAdd={(title) => act(async () => {
+            const ws = await api<Workstream>('/workstreams', 'POST', { title });
+            setAdding(false);
+            select(ws.id);
+          })} />
+        )}
+        {byHand.length > 0 && (
+          <ul className="strips tickets">
+            {byHand.map((w) => (
+              <li key={w.id} className={`strip ${w.stale ? 'quiet' : 'moving'}${w.id === selected ? ' selected' : ''}`}>
+                <Cover of={w.title} selected={w.id === selected} onClick={() => select(w.id === selected ? '' : w.id)} />
+                <Subject title={w.title} note={w.notes[0]} />
+                <Code list={w.code} />
+                <div className="end"><time>{ago(w.lastActivityAt)}</time><span>{todosLeft(w.todos.filter((t) => !t.completedAt).length)}</span></div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+const todosLeft = (n: number) => (n ? plural(n, 'todo') : '');
+
+function Subject({ title, note, children }: { title: string; note?: Note | null; children?: ReactNode }) {
+  return (
+    <div className="title">
+      <span className="name">{title}</span>
+      {children}
+      {note && <span className="note"><Who author={note.author} /> {note.body}</span>}
+    </div>
+  );
+}
+
+const Code = ({ list }: { list: Item[] }) => (
+  <div className="code">
+    {list.map((i) => (
+      <span key={i.id} className={i.attention.includes('ci_failing') ? 'bad' : i.attention.length ? 'flag' : ''}>
+        <ItemLink item={i} /> {i.attention.length ? NEEDS[i.attention[0]] : i.status}
+      </span>
+    ))}
+  </div>
+);
+
+function TicketStrip({ ticket: t, quietAfter, selected, select }: { ticket: TicketRow; quietAfter: number; selected: boolean; select: (id: string) => void }) {
+  const done = t.statusCategory === 'done';
+  const touched = [t.updatedAt, ...t.code.map((i) => i.updatedAt), t.latestNote?.updatedAt ?? ''].sort().at(-1)!;
+  const quiet = !done && Date.now() - Date.parse(touched) > quietAfter * 86_400_000;
+  const state = done || quiet ? 'quiet' : t.code.some((i) => i.attention.length) ? 'needs' : 'moving';
+  return (
+    <li className={`strip ${state}${selected ? ' selected' : ''}`}>
+      {t.workstream && <Cover of={t.title} selected={selected} onClick={() => select(selected ? '' : t.workstream!.id)} />}
+      <Subject title={t.title} note={done ? null : t.latestNote}>
+        <span className="faint">
+          <ItemLink item={t} /> {[t.facts.type, t.facts.priority && `${t.facts.priority} priority`].filter(Boolean).join(', ')}
+        </span>
+      </Subject>
+      <Code list={t.code} />
+      <div className="end">
+        {t.statusSince && !done ? <span title={`In this status since ${new Date(t.statusSince).toLocaleString()}`}>for {spell(t.statusSince)}</span> : <time>{ago(t.updatedAt)}</time>}
+        <span>{todosLeft(t.openTodos)}</span>
+        {quiet && <span className="faint">Quiet</span>}
+      </div>
+    </li>
   );
 }
 
@@ -225,62 +489,6 @@ function Search({ placeholder, onPick, shortcut, only }: {
   );
 }
 
-function InFlightHeading({ count, open }: { count: number; open: (id: string) => void }) {
-  const act = useAct();
-  const [adding, setAdding] = useState(false);
-  return (
-    <>
-      <div className="heading">
-        <h2>In flight <span className="faint">{count}</span></h2>
-        <button className="quiet" onClick={() => setAdding(!adding)}>{adding ? 'Cancel' : 'Add workstream'}</button>
-      </div>
-      {adding && (
-        <QuickAdd label="Name this piece of work" button="Add workstream" focus onAdd={(title) => act(async () => {
-          const ws = await api<Workstream>('/workstreams', 'POST', { title });
-          setAdding(false);
-          open(ws.id);
-        })} />
-      )}
-    </>
-  );
-}
-
-function Strips({ list, selected, select }: { list: Workstream[]; selected?: string; select: (id: string) => void }) {
-  return <ul className="strips">{list.map((w) => <Strip key={w.id} ws={w} selected={w.id === selected} select={select} />)}</ul>;
-}
-
-function Strip({ ws, selected, select }: { ws: Workstream; selected: boolean; select: (id: string) => void }) {
-  const left = ws.todos.filter((t) => !t.completedAt).length;
-  const note = ws.notes[0];
-  const code = ws.code.filter((i) => !(ws.tickets.length === 0 && i.externalId === ws.label));
-  const state = ws.needsMe ? 'needs' : ws.stale ? 'quiet' : 'moving';
-  const status = ws.tickets[0]?.status ?? ws.code[0]?.status;
-  return (
-    <li className={`strip ${state}${selected ? ' selected' : ''}`}>
-      <button className="cover" aria-pressed={selected} onClick={() => select(selected ? '' : ws.id)} aria-label={`${ws.label ?? ''} ${ws.title}`} />
-      <div className="id">
-        <strong>{ws.label ? short(ws.label) : 'By hand'}</strong>
-        {status && <span>{status}</span>}
-      </div>
-      <div className="title">
-        <span className="name">{ws.title}</span>
-        {note && <span className="note"><Who author={note.author} /> {note.body}</span>}
-      </div>
-      <div className="code">
-        {code.map((i) => (
-          <span key={i.id} className={i.attention.includes('ci_failing') ? 'flag bad' : i.attention.length ? 'flag' : ''}>
-            <ItemLink item={i} /> {i.attention.length ? NEEDS[i.attention[0]] : i.status}
-          </span>
-        ))}
-      </div>
-      <div className="end">
-        <span>{left ? plural(left, 'todo') : ''}</span>
-        <time>{ago(ws.lastActivityAt)}</time>
-      </div>
-    </li>
-  );
-}
-
 const Who = ({ author }: { author: Note['author'] }) => (author === 'claude' ? <b className="claude">Claude</b> : <b>You</b>);
 
 function ItemLink({ item }: { item: Item }) {
@@ -303,7 +511,7 @@ function Day({ overview, open }: { overview: Overview; open: (id: string) => voi
               </li>
             ))}
           </ol>
-        ) : <p className="empty">No meetings today.</p>}
+        ) : overview.sources.some((s) => s.source === 'gcal') && <p className="empty">No meetings today.</p>}
       </section>
       <section>
         <h2>Todos</h2>
@@ -355,7 +563,7 @@ function Detail({ ws, close }: { ws: Workstream; close: () => void }) {
       ) : <h2 className="big">{ws.title}</h2>}
       <div className="actions">
         <button className="quiet" onClick={() => setRenaming(!renaming)}>{renaming ? 'Cancel' : 'Rename'}</button>
-        <button className="quiet" onClick={() => patch({ archived: !ws.archived })}>{ws.archived ? 'Put back on the board' : 'Take off the board'}</button>
+        <button className="quiet" title="Hides this group and its notes. Its ticket and pull requests stay in their tabs." onClick={() => patch({ archived: !ws.archived })}>{ws.archived ? 'Bring back' : 'Put away'}</button>
       </div>
 
       <ul className="items">{[...ws.tickets, ...ws.code, ...ws.events].map(row)}</ul>

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createApp } from '../src/server/app.ts';
@@ -7,7 +10,7 @@ import { ticketKeys } from '../src/server/linker.ts';
 import { createStore } from '../src/server/store.ts';
 import { createSync } from '../src/server/sync.ts';
 import { createViews } from '../src/server/views.ts';
-import type { ItemInput } from '../src/shared/types.ts';
+import type { History, ItemInput } from '../src/shared/types.ts';
 
 const base = { container: '', updatedAt: new Date().toISOString(), mine: true };
 const ticket = (key: string, title = key, extra: Partial<ItemInput> = {}): ItemInput =>
@@ -21,17 +24,17 @@ const event = (id: string, title: string): ItemInput =>
 async function setup(items: ItemInput[] = []) {
   const store = createStore(openDb(':memory:'));
   let fail = false;
-  const data = { items };
+  const data = { items, histories: [] as History[] };
   const sync = createSync(store, (['jira', 'github', 'gcal'] as const).map((source) => ({
     source,
     fetch: async () => {
       if (fail && source === 'github') throw new Error('Bad credentials');
-      return data.items.filter((i) => i.source === source);
+      return { items: data.items.filter((i) => i.source === source), histories: source === 'github' ? data.histories : [] };
     },
   })));
   const views = createViews(store, { staleAfterDays: 4, demo: false });
   await sync();
-  return { store, views, sync, set: (i: ItemInput[]) => (data.items = i), breakGithub: () => (fail = true) };
+  return { store, views, sync, set: (i: ItemInput[], h: History[] = []) => { data.items = i; data.histories = h; }, breakGithub: () => (fail = true) };
 }
 
 test('finds ticket keys in the places people put them', () => {
@@ -154,4 +157,40 @@ test('HTTP: guards, and the full MCP round trip', async () => {
   assert.match((await tool('add_note', { body: 'x', about: ['nope'] })).error, /Nothing matches/);
   assert.equal(store.recentNotes(10).length, 1); // the failed one left nothing behind
   assert.equal((await tool('get_overview')).workstreams.length, 1);
+});
+
+test('feed: merges sources, drops deleted comments, keeps when each was first seen, and filters', async () => {
+  const entry = (id: string, at: string, extra = {}) => ({ id, kind: 'commented' as const, at, actor: 'ann', me: false, body: id, ...extra });
+  const { store, views, sync, set } = await setup();
+  const items = [ticket('WEB-1'), pr(1, 'x', 'WEB-1-x')];
+  const all = { limit: 50, mine: true, bots: true };
+  set(items, [{ externalId: 'me/app#1', completeSince: '', entries: [
+    entry('old', '2026-01-01T00:00:00Z'), entry('gone', '2026-01-03T00:00:00Z'), entry('bot', '2026-01-04T00:00:00Z', { bot: true }), entry('own', '2026-01-05T00:00:00Z', { me: true }),
+  ] }]);
+  await sync();
+  const seen = views.feed(all).entries.find((e) => e.id === 'github:own')!.seenAt;
+  // This time the source cut off everything before the 2nd, so "old" is unknown, not deleted.
+  set(items, [{ externalId: 'me/app#1', completeSince: '2026-01-02T00:00:00Z', entries: [entry('own', '2026-01-05T00:00:00Z', { me: true, body: 'edited' })] }]);
+  await sync();
+  store.addNote('from claude', 'claude', ['github:me/app#1']);
+  const todo = store.addTodo('mine', null, 'me', [views.resolveWorkstream('WEB-1').id]);
+  store.updateTodo(todo.id, { done: true });
+  const { entries } = views.feed(all);
+  assert.deepEqual(entries.map((e) => e.kind).sort(), ['commented', 'commented', 'note_added', 'todo_added', 'todo_done']);
+  assert.deepEqual(entries.slice(-2).map((e) => [e.body, e.item?.ref, e.workstream?.label]), [['edited', 'me/app#1', 'WEB-1'], ['old', 'me/app#1', 'WEB-1']]);
+  assert.equal(entries.at(-2)!.seenAt, seen);
+  assert.equal(entries.find((e) => e.kind === 'todo_done')!.item!.ref, 'WEB-1');
+  assert.deepEqual(views.feed({ ...all, mine: false }).entries.map((e) => e.body), ['from claude', 'old']);
+  assert.equal(views.feed({ ...all, limit: 2 }).more, true);
+});
+
+test('an existing database gains the new tables without losing notes', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'wl-')), 'w.db');
+  const old = openDb(file);
+  createStore(old).addNote('precious', 'me');
+  old.exec('DROP TABLE activity; ALTER TABLE items DROP COLUMN facts; PRAGMA user_version = 1');
+  old.close();
+  console.log = () => {};
+  assert.equal(createStore(openDb(file)).recentNotes(1)[0].body, 'precious');
+  assert.equal(readdirSync(dirname(file)).filter((f) => f.endsWith('.bak')).length, 1);
 });

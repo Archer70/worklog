@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import type { Author, Item, ItemInput, Note, Source, SourceStatus, Todo } from '../shared/types.ts';
+import type { Author, FeedEntry, History, Item, ItemInput, Note, Source, SourceStatus, Todo } from '../shared/types.ts';
 import { transaction, type Db } from './db.ts';
 
 /** A request that can't be carried out as asked. The message is safe to show. */
@@ -20,7 +20,12 @@ const toItem = (r: Row): Item => ({
   id: r.id, source: r.source, externalId: r.external_id, kind: r.kind, title: r.title, body: r.body, url: r.url,
   status: r.status, statusCategory: r.status_category, container: r.container, person: r.person, branch: r.branch,
   mine: !!r.mine, attention: JSON.parse(r.attention), updatedAt: r.updated_at, startsAt: r.starts_at, endsAt: r.ends_at,
-  gone: !!r.gone,
+  facts: JSON.parse(r.facts), gone: !!r.gone,
+});
+type Entry = Omit<FeedEntry, 'item' | 'workstream'> & { itemId: string | null };
+const own = (kind: Entry['kind'], r: Row, at: string, body: string): Entry => ({
+  id: `${kind}:${r.id}`, kind, at, seenAt: at, actor: 'You', me: true, bot: false, viaClaude: r.author === 'claude' && kind !== 'todo_done',
+  detail: '', previous: '', body, url: '', itemId: r.id,
 });
 const toNote = (r: Row): Note => ({ id: r.id, body: r.body, author: r.author, createdAt: r.created_at, updatedAt: r.updated_at });
 const toTodo = (r: Row): Todo => ({
@@ -67,7 +72,7 @@ export function createStore(db: Db) {
           id: `${source}:${i.externalId}`, source, external_id: i.externalId, kind: i.kind, title: i.title, body: i.body ?? '',
           url: i.url ?? '', status: i.status ?? '', status_category: i.statusCategory ?? null, container: i.container ?? '',
           person: i.person ?? '', branch: i.branch ?? '', mine: i.mine ? 1 : 0, attention: JSON.stringify(i.attention ?? []),
-          updated_at: i.updatedAt, starts_at: i.startsAt ?? null, ends_at: i.endsAt ?? null, gone: 0,
+          updated_at: i.updatedAt, starts_at: i.startsAt ?? null, ends_at: i.endsAt ?? null, facts: JSON.stringify(i.facts ?? {}), gone: 0,
         };
         const names = Object.keys(cols);
         run(
@@ -77,6 +82,40 @@ export function createStore(db: Db) {
         );
       }
     },
+    recordHistory(source: Source, histories: History[]) {
+      const seen = now();
+      for (const h of histories) {
+        const itemId = `${source}:${h.externalId}`;
+        const ids = JSON.stringify(h.entries.map((e) => `${source}:${e.id}`));
+        run('DELETE FROM activity WHERE item_id = ? AND at >= ? AND id NOT IN (SELECT value FROM json_each(?))', itemId, h.completeSince, ids);
+        for (const e of h.entries) {
+          run(
+            `INSERT INTO activity VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+               at = excluded.at, actor = excluded.actor, detail = excluded.detail, body = excluded.body, url = excluded.url`,
+            `${source}:${e.id}`, itemId, e.kind, e.at, e.actor, e.me ? 1 : 0, e.bot ? 1 : 0, e.detail ?? '', e.previous ?? '', e.body ?? '', e.url ?? '', seen,
+          );
+        }
+      }
+    },
+    /** Newest first, from every source. `itemId` is a note or todo id for things made here. */
+    activity({ limit, mine, bots }: { limit: number; mine: boolean; bots: boolean }): Entry[] {
+      const entries = all(
+        `SELECT * FROM activity WHERE (? OR me = 0) AND (? OR bot = 0) ORDER BY at DESC, id DESC LIMIT ?`, mine ? 1 : 0, bots ? 1 : 0, limit,
+      ).map((r): Entry => ({
+        id: r.id, kind: r.kind, at: r.at, seenAt: r.seen_at, actor: r.actor, me: !!r.me, bot: !!r.bot, viaClaude: false,
+        detail: r.detail, previous: r.previous, body: r.body, url: r.url, itemId: r.item_id,
+      }));
+      const author = mine ? '' : `AND author = 'claude'`; // what Claude did is news even when hiding my own
+      entries.push(
+        ...all(`SELECT * FROM notes WHERE 1 ${author} ORDER BY created_at DESC LIMIT ?`, limit).map((r) => own('note_added', r, r.created_at, r.body)),
+        ...all(`SELECT * FROM todos WHERE 1 ${author} ORDER BY created_at DESC LIMIT ?`, limit).map((r) => own('todo_added', r, r.created_at, r.title)),
+        ...(mine ? all('SELECT * FROM todos WHERE completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT ?', limit) : [])
+          .map((r) => own('todo_done', r, r.completed_at, r.title)),
+      );
+      return entries.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, limit);
+    },
+    statusSince: (itemId: string): string | null =>
+      one(`SELECT max(at) AS at FROM activity WHERE item_id = ? AND kind IN ('status_changed', 'created')`, itemId)?.at ?? null,
     setSync(source: Source, error: string | null) {
       run(
         `INSERT INTO sync_state VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET

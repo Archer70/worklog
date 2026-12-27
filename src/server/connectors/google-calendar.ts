@@ -36,7 +36,7 @@ export function calendarConnector(auth: Pick<GoogleAuth, 'accessToken' | 'reset'
         pageToken = data.nextPageToken ?? '';
         if (!pageToken) break;
       }
-      return events
+      const items = events
         .filter((e) => e.status !== 'cancelled' && e.start && !SKIP.has(e.eventType) &&
           !e.attendees?.some((a: any) => a.self && a.responseStatus === 'declined'))
         .map((e): ItemInput => ({
@@ -44,6 +44,7 @@ export function calendarConnector(auth: Pick<GoogleAuth, 'accessToken' | 'reset'
           person: e.organizer?.self ? undefined : (e.organizer?.displayName ?? e.organizer?.email), mine: true,
           updatedAt: e.updated ?? new Date().toISOString(), startsAt: when(e.start), endsAt: when(e.end ?? e.start),
         }));
+      return { items };
     },
   };
 }

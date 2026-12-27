@@ -8,7 +8,7 @@ const KINDS: Record<ItemKind, string> = { ticket: 'ticket', pr: 'pull request', 
 export async function check(connectors: Connector[]): Promise<boolean> {
   const lines = await Promise.all(connectors.map(async (c) => {
     try {
-      const items = await c.fetch();
+      const { items } = await c.fetch();
       const kinds = Object.entries(Object.groupBy(items, (i) => i.kind)).map(([kind, list]) => `${list!.length} ${KINDS[kind as ItemKind]}${list!.length === 1 ? '' : 's'}`);
       return { ok: true, text: `ok    ${NAMES[c.source]}: ${kinds.join(', ') || 'connected, nothing in flight'}` };
     } catch (e) {

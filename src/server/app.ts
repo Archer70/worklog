@@ -48,6 +48,10 @@ export function createApp({ store, views, sync, token, port, devPort, webRoot, g
   };
 
   app.get('/api/overview', (c) => c.json(views.overview()));
+  app.get('/api/feed', (c) => {
+    const { limit, mine, bots } = c.req.query();
+    return c.json(views.feed({ limit: Math.min(Math.max(Number(limit) || 60, 1), 2000), mine: mine !== '0', bots: bots === '1' }));
+  });
   app.get('/api/search', (c) => c.json(views.search(c.req.query('q') ?? '')));
   app.post('/api/sync', async (c) => (await sync(), c.json(views.overview())));
 

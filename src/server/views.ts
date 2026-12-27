@@ -1,4 +1,4 @@
-import type { About, Item, Note, Overview, SearchHit, Todo, Workstream } from '../shared/types.ts';
+import type { About, Feed, Item, Note, Overview, SearchHit, Todo, Workstream } from '../shared/types.ts';
 import { ticketKeys } from './linker.ts';
 import { typeOf, UserError, type Store, type WorkstreamRow } from './store.ts';
 
@@ -64,6 +64,8 @@ export function createViews(store: Store, opts: { staleAfterDays: number; demo: 
     return defined(store.linked(id).map(store.item)).map((i) => ({ id: i.id, label: i.externalId }));
   }
 
+  const place = (i: Item) => ({ ...i, workstream: homesOf(i.id)[0] ?? null });
+
   const views = {
     workstream(id: string): Workstream {
       const ws = store.workstream(id);
@@ -83,7 +85,21 @@ export function createViews(store: Store, opts: { staleAfterDays: number; demo: 
         needsMe: items
           .filter((i) => isOpen(i) && i.attention.length)
           .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)) // longest waiting first
-          .map((i) => ({ ...i, workstream: homesOf(i.id)[0] ?? null })),
+          .map(place),
+        pullRequests: items
+          .filter((i) => i.kind === 'pr' && !i.gone && (isOpen(i) || i.facts.mergedAt))
+          .sort((a, b) => byNewest(a.updatedAt, b.updatedAt)).map(place),
+        tickets: items
+          .filter((i) => i.kind === 'ticket' && i.mine && !i.gone)
+          .sort((a, b) => byNewest(a.updatedAt, b.updatedAt))
+          .map((i) => {
+            const workstream = homesOf(i.id)[0] ?? null;
+            const ws = workstream && build(store.workstream(workstream.id)!);
+            return {
+              ...i, workstream, statusSince: store.statusSince(i.id), code: ws?.code ?? [],
+              openTodos: ws?.todos.filter((t) => !t.completedAt).length ?? 0, latestNote: ws?.notes[0] ?? null,
+            };
+          }),
         workstreams: store.workstreams().map(build).filter((w) => w.open)
           .sort((a, b) => byNewest(a.lastActivityAt, b.lastActivityAt)),
         today: items
@@ -93,6 +109,23 @@ export function createViews(store: Store, opts: { staleAfterDays: number; demo: 
         todos: store.openTodos().map((t) => ({ ...t, about: aboutOf(t.id) })),
         notes: store.recentNotes(8).map((n) => ({ ...n, about: aboutOf(n.id) })),
         sources: store.syncState(),
+      };
+    },
+
+    feed(query: { limit: number; mine: boolean; bots: boolean }): Feed {
+      const found = store.activity({ ...query, limit: query.limit + 1 });
+      return {
+        more: found.length > query.limit,
+        entries: found.slice(0, query.limit).map(({ itemId, ...entry }) => {
+          // A note or todo is shown against the ticket or pull request it is about.
+          const subject = !itemId ? undefined : typeOf(itemId) === 'item' ? store.item(itemId)
+            : defined(store.linked(itemId).map((id) => store.item(typeOf(id) === 'workstream' ? (store.workstream(id)?.anchor ?? '') : id)))[0];
+          return {
+            ...entry,
+            item: subject ? { id: subject.id, ref: subject.externalId, title: subject.title, url: subject.url } : null,
+            workstream: itemId ? (homesOf(itemId)[0] ?? null) : null,
+          };
+        }),
       };
     },
 

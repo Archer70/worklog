@@ -40,3 +40,19 @@ export function dueLabel(due: string): { text: string; late: boolean } {
   if (days === 1) return { text: 'Tomorrow', late: false };
   return { text: new Date(`${due}T12:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), late: false };
 }
+
+/** How long since, without "ago": 5 min, 3 hours, 12 days. */
+export function spell(iso: string): string {
+  const minutes = Math.max(1, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  const [n, unit] = minutes < 60 ? [minutes, 'min'] : minutes < 60 * 24 ? [Math.round(minutes / 60), 'hour'] : [Math.round(minutes / 60 / 24), 'day'];
+  return `${n} ${unit}${n === 1 || unit === 'min' ? '' : 's'}`;
+}
+
+export function dayLabel(iso: string): string {
+  const d = new Date(iso);
+  const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((midnight(new Date()) - midnight(d)) / 86_400_000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+}

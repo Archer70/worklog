@@ -1,6 +1,12 @@
 # Worklog
 
-One local board for the work you have in flight. It groups Jira tickets, GitHub pull requests and calendar events into workstreams, lets you attach notes and todos, and gives Claude Code the same view over MCP.
+One local place for the work you have in flight, from Jira, GitHub and Google Calendar. You can attach notes and todos to any of it, and Claude Code gets the same view over MCP.
+
+- **Feed:** what happened, newest first: comments, reviews, status changes, merges, failed checks, and your own notes and todos, including the ones Claude Code added. A blue edge marks what arrived since you last looked.
+- **Pull requests:** open ones by whose turn it is, then what merged in the last two weeks.
+- **Tickets:** what's assigned to you, by status, with how long it has been there and its pull requests.
+
+Click a row to see everything about that piece of work beside it.
 
 ## Run it
 
@@ -21,9 +27,9 @@ To update: `git pull && yarn install`, then restart.
 
 All three are read-only: Worklog never changes anything in them.
 
-**GitHub** uses the [`gh`](https://cli.github.com) command you're already signed in to, so there is no token to manage. If `gh auth status` is happy, so is Worklog. It shows your open pull requests, reviews requested from you, and issues assigned to you. For a company-hosted server, or to include reviews requested from your teams, see `config.json` below.
+**GitHub** uses the [`gh`](https://cli.github.com) command you're already signed in to, so there is no token to manage. If `gh auth status` is happy, so is Worklog. It shows your open pull requests, reviews requested from you, open ones you've reviewed, and issues assigned to you. For a company-hosted server, or to include reviews requested from your teams, see `config.json` below.
 
-**Jira** uses an API token. [Create one](https://id.atlassian.com/manage-profile/security/api-tokens) with scopes, for Jira, and pick `read:jira-work` and `read:jira-user`. It shows tickets assigned to you.
+**Jira** uses an API token. [Create one](https://id.atlassian.com/manage-profile/security/api-tokens) with scopes, for Jira, and pick `read:jira-work` and `read:jira-user`. It shows tickets assigned to you, with their comments and status history.
 
 **Google Calendar** uses a Google sign-in, which needs a client ID. To make one:
 
@@ -42,6 +48,8 @@ yarn setup --demo   # the same for the demo
 ```
 
 Run the printed command once. It contains a private token, so don't share or commit it. Worklog has to be running for the tools to work.
+
+The tools don't cover the feed yet.
 
 Then, on a branch such as `SHIP-412-label-retry`, try "what does my worklog say about this branch?"
 

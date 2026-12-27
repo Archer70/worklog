@@ -56,6 +56,17 @@ const migrations: string[] = [
     })
     .join('')}
   `,
+  `
+  ALTER TABLE items ADD COLUMN facts TEXT NOT NULL DEFAULT '{}';
+  -- What happened to items, as told by their sources. Notes and todos are read from their own tables.
+  CREATE TABLE activity (
+    id TEXT PRIMARY KEY, item_id TEXT NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL,
+    me INTEGER NOT NULL, bot INTEGER NOT NULL, detail TEXT NOT NULL, previous TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL,
+    seen_at TEXT NOT NULL
+  ) STRICT;
+  CREATE INDEX activity_at ON activity(at);
+  CREATE INDEX activity_item ON activity(item_id, at);
+  `,
 ];
 
 export function openDb(path: string): Db {

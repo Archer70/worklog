@@ -9,9 +9,10 @@ export function createSync(store: Store, connectors: Connector[]) {
     await Promise.all(
       connectors.map(async ({ source, fetch }) => {
         try {
-          const items = await fetch();
+          const { items, histories = [] } = await fetch();
           store.transaction(() => {
             store.replaceItems(source, items);
+            store.recordHistory(source, histories);
             store.setSync(source, null);
           });
         } catch (e) {
