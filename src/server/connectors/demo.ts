@@ -36,6 +36,8 @@ const jira = [
     body: 'The legacy service is switched off at the end of next quarter.',
   }),
   ticket('OPS-88', 'Alert when the label queue backs up', 'To do', 30),
+  ticket('OPS-9', 'Look into flaky label printer in the Reno office', 'Blocked', 24 * 365 * 4),
+  ticket('SHIP-31', 'Rename the parcels table', 'Blocked', 24 * 365 * 3),
   ticket('SHIP-391', 'Stop double-counting returned parcels', 'Done', 50),
 ];
 const github = [

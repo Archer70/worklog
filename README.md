@@ -4,7 +4,7 @@ One local place for the work you have in flight, from Jira, GitHub and Google Ca
 
 - **Feed:** what happened, newest first: comments, reviews, status changes, merges, failed checks, and your own notes and todos, including the ones Claude Code added. A blue edge marks what arrived since you last looked.
 - **Pull requests:** open ones by whose turn it is, then what merged in the last two weeks.
-- **Tickets:** what's assigned to you, by status, with how long it has been there and its pull requests.
+- **Tickets:** what's assigned to you, by status, with how long it has been there and its pull requests. Tickets untouched for three months are hidden until you widen the filter. Drag a status to reorder it, or click it to fold it away.
 
 Click a row to see everything about that piece of work beside it.
 

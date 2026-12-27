@@ -73,6 +73,22 @@ section { margin-bottom: 30px; }
 .feed .body.open { white-space: pre-wrap; overflow-wrap: anywhere; opacity: 1; max-width: 80ch; padding: 2px 0 6px; }
 .feed .reveal { font-size: 12.5px; padding-block: 0; }
 
+select { font: inherit; color: var(--ink); background: var(--strip); border: 1px solid var(--rule); border-radius: 3px; padding: 3px 6px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; margin-bottom: 18px; font-size: 13px; }
+.status { position: relative; }
+.status.folded { margin-bottom: 10px; }
+.status h2 { margin-bottom: 4px; }
+.status .heading { min-height: 30px; }
+.grab { cursor: grab; }
+.fold { background: none; border: 0; padding: 2px 4px 2px 0; font-weight: 700; }
+.fold:hover { background: none; text-decoration: underline; }
+.fold::before { content: ''; display: inline-block; border: 5px solid transparent; border-left-color: var(--faint); border-right-width: 0; margin-right: 8px; }
+.fold[aria-expanded='true']::before { transform: rotate(90deg); }
+.status:hover .reveal { opacity: 1; }
+.drop-before::before, .drop-after::after { content: ''; position: absolute; left: 0; right: 0; height: 3px; background: var(--blue); }
+.drop-before::before { top: -9px; }
+.drop-after::after { bottom: -12px; }
+
 /* The strips: fixed cells, ruled apart, in a rack. The holder on the left is the only saturated color. */
 .strips { display: grid; gap: 4px; }
 .strip { position: relative; display: grid; background: var(--strip); border-left: 10px solid var(--holder); }

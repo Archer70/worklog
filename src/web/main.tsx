@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createRoot } from 'react-dom/client';
 import { GOOGLE_SIGN_IN } from '../shared/types.ts';
 import type { About, Attention, Feed, FeedEntry, Item, Note, Overview, PlacedItem, SearchHit, TicketRow, Todo, Workstream } from '../shared/types.ts';
+import { arrange, groupByStatus } from './order.ts';
 import { ago, api, clock, dayLabel, dueLabel, isAllDay, spell } from './api.ts';
 
 /** Runs a change, then refreshes the board. Resolves to false if it failed (and the error is on screen). */
@@ -337,27 +338,93 @@ const Cover = ({ of, selected, onClick }: { of: string; selected: boolean; onCli
   <button className="cover" aria-pressed={selected} aria-label={`Details of ${of}`} onClick={onClick} />
 );
 
+const AGES = [[30, 'in the last 30 days'], [90, 'in the last 3 months'], [365, 'in the last year'], [0, 'at any time']] as const;
+/** The latest sign of life: the ticket itself, its pull requests, or a note on it. */
+const touched = (t: TicketRow) => [t.updatedAt, ...t.code.map((i) => i.updatedAt), t.latestNote?.updatedAt ?? ''].sort().at(-1)!;
+const list = (key: string): string[] => { try { return JSON.parse(remembered.get(key) ?? '[]'); } catch { return []; } };
+
 function TicketsTab({ overview, selected, select }: Selecting & { overview: Overview }) {
   const act = useAct();
   const [adding, setAdding] = useState(false);
-  const order = { in_progress: 0, todo: 1, done: 2 };
-  const groups = new Map<string, TicketRow[]>();
-  for (const t of [...overview.tickets].sort((a, b) =>
-    order[a.statusCategory ?? 'todo'] - order[b.statusCategory ?? 'todo'] || a.status.localeCompare(b.status))) {
-    groups.set(t.status, [...(groups.get(t.status) ?? []), t]);
-  }
+  const [age, setAge] = useState(Number(remembered.get('tickets-age') ?? 90));
+  const [project, setProject] = useState(remembered.get('tickets-project') ?? '');
+  const [arranged, setArranged] = useState(() => list('tickets-order'));
+  const [folded, setFolded] = useState(() => list('tickets-folded'));
+  const [dragging, setDragging] = useState('');
+  const [over, setOver] = useState('');
+
+  const projects = [...new Set(overview.tickets.map((t) => t.container))].sort();
+  const inProject = projects.includes(project) ? overview.tickets.filter((t) => t.container === project) : overview.tickets;
+  const shown = age ? inProject.filter((t) => Date.now() - Date.parse(touched(t)) < age * 86_400_000) : inProject;
+  const older = inProject.length - shown.length;
+  const groups = groupByStatus(shown, arranged);
+
+  const pickAge = (days: number) => { remembered.set('tickets-age', String(days)); setAge(days); };
+  const saveOrder = (order: string[]) => { remembered.set('tickets-order', JSON.stringify(order)); setArranged(order); };
+  const move = (status: string, target: string, where: 'before' | 'after') => {
+    // Start from every status, not just the ones in view, so filtering never scrambles the order.
+    const everything = groupByStatus(overview.tickets, arranged).map((g) => g.status);
+    saveOrder(arrange([...arranged, ...everything.filter((s) => !arranged.includes(s))], status, target, where));
+  };
+  const fold = (status: string) => {
+    const next = folded.includes(status) ? folded.filter((s) => s !== status) : [...folded, status];
+    remembered.set('tickets-folded', JSON.stringify(next));
+    setFolded(next);
+  };
   const byHand = overview.workstreams.filter((w) => !w.label);
   return (
     <>
-      {[...groups].map(([status, list]) => (
-        <section key={status}>
-          <h2>{status} <span className="faint">{list.length}{list[0].statusCategory === 'done' && ', finished recently'}</span></h2>
-          <ul className="strips tickets">
-            {list.map((t) => <TicketStrip key={t.id} ticket={t} quietAfter={overview.staleAfterDays} selected={!!selected && t.workstream?.id === selected} select={select} />)}
-          </ul>
-        </section>
-      ))}
+      {overview.tickets.length > 0 && (
+        <div className="toolbar">
+          <label>Active <select value={age} onChange={(e) => pickAge(Number(e.target.value))}>
+            {AGES.map(([days, name]) => <option key={days} value={days}>{name}</option>)}
+          </select></label>
+          {projects.length > 1 && (
+            <label>Project <select value={projects.includes(project) ? project : ''} onChange={(e) => { remembered.set('tickets-project', e.target.value); setProject(e.target.value); }}>
+              <option value="">all</option>
+              {projects.map((name) => <option key={name}>{name}</option>)}
+            </select></label>
+          )}
+          {older > 0 && <span className="faint">{plural(older, 'older ticket')} hidden</span>}
+          {arranged.length > 0 && <button className="quiet" onClick={() => saveOrder([])}>Reset order</button>}
+        </div>
+      )}
+      {groups.map(({ status, category, list }, n) => {
+        const isFolded = folded.includes(status);
+        const after = groups.findIndex((g) => g.status === dragging) < n;
+        return (
+          <section
+            key={status} className={`status${isFolded ? ' folded' : ''}${over === status && dragging !== status ? (after ? ' drop-after' : ' drop-before') : ''}`}
+            onDragOver={(e) => { if (dragging) { e.preventDefault(); setOver(status); } }}
+            onDrop={(e) => { e.preventDefault(); if (dragging) move(dragging, status, after ? 'after' : 'before'); setDragging(''); setOver(''); }}
+          >
+            <div
+              className="heading grab" draggable title="Drag to reorder"
+              onDragStart={(e) => { e.dataTransfer.setData('text/plain', status); e.dataTransfer.effectAllowed = 'move'; setDragging(status); }}
+              onDragEnd={() => { setDragging(''); setOver(''); }}
+            >
+              <h2>
+                <button className="fold" aria-expanded={!isFolded} onClick={() => fold(status)}>
+                  {status} <span className="faint">{list.length}{category === 'done' && ', finished recently'}</span>
+                </button>
+              </h2>
+              <span className="reveal">
+                {n > 0 && <button className="quiet" aria-label={`Move ${status} up`} onClick={() => move(status, groups[n - 1].status, 'before')}>Move up</button>}
+                {n < groups.length - 1 && <button className="quiet" aria-label={`Move ${status} down`} onClick={() => move(status, groups[n + 1].status, 'after')}>Move down</button>}
+              </span>
+            </div>
+            {!isFolded && (
+              <ul className="strips tickets">
+                {list.map((t) => <TicketStrip key={t.id} ticket={t} quietAfter={overview.staleAfterDays} selected={!!selected && t.workstream?.id === selected} select={select} />)}
+              </ul>
+            )}
+          </section>
+        );
+      })}
       {!overview.tickets.length && overview.sources.some((s) => s.source === 'jira') && <p className="empty">No tickets are assigned to you.</p>}
+      {overview.tickets.length > 0 && !shown.length && (
+        <p className="empty">Nothing matches these filters. <button onClick={() => pickAge(0)}>Show any age</button></p>
+      )}
       <section className="by-hand">
         <div className="heading">
           <h2>Not in Jira <span className="faint">{byHand.length || ''}</span></h2>
@@ -411,8 +478,7 @@ const Code = ({ list }: { list: Item[] }) => (
 
 function TicketStrip({ ticket: t, quietAfter, selected, select }: { ticket: TicketRow; quietAfter: number; selected: boolean; select: (id: string) => void }) {
   const done = t.statusCategory === 'done';
-  const touched = [t.updatedAt, ...t.code.map((i) => i.updatedAt), t.latestNote?.updatedAt ?? ''].sort().at(-1)!;
-  const quiet = !done && Date.now() - Date.parse(touched) > quietAfter * 86_400_000;
+  const quiet = !done && Date.now() - Date.parse(touched(t)) > quietAfter * 86_400_000;
   const state = done || quiet ? 'quiet' : t.code.some((i) => i.attention.length) ? 'needs' : 'moving';
   return (
     <li className={`strip ${state}${selected ? ' selected' : ''}`}>
